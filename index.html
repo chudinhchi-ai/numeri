@@ -214,6 +214,9 @@ nav.tabs button.on{color:light-dark(#1d3557,#9cc3ff);font-weight:700}
 #recBtn.on{background:var(--red);border-color:var(--red);color:#fff}
 .btn:disabled{opacity:.45;cursor:default}
 .info{margin-top:12px;padding:10px 12px;border-radius:12px;background:light-dark(#e3eaf5,#1c2738);font-size:.85em}
+.info.alert{background:var(--badbg);border:1px solid var(--red)}
+.link{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;font:inherit;font-weight:600;min-height:32px}
+#noiLevel{text-align:right;margin:8px 2px 0}
 
 /* Cài đặt */
 .sheet{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;transform:translateY(100%);transition:transform .25s;visibility:hidden}
@@ -308,6 +311,7 @@ ol{padding-left:1.2em;margin:8px 0 0;font-size:.9em}
     <h2 class="h">Luyện nói</h2>
     <p class="sub">Đọc to số bên dưới bằng tiếng Ý. App sẽ nghe và chấm.</p>
     <div class="pick" id="noiRange" style="margin-top:12px"></div>
+    <p class="note" id="noiLevel"></p>
     <div class="say-card">
       <div class="q-big" id="noiNum"></div>
       <div class="say-hint" id="noiHint"></div>
@@ -374,6 +378,8 @@ ol{padding-left:1.2em;margin:8px 0 0;font-size:.9em}
       <h2>Luyện tập</h2>
       <label class="check"><input type="checkbox" id="sAuto"> Tự đọc số khi sang câu nghe mới</label>
       <label class="check"><input type="checkbox" id="sSfx"> Âm báo và rung khi trả lời</label>
+      <div class="field"><label>Mức chấm phần Nói</label><div class="seg" id="sLevel"><button data-v="easy">Dễ</button><button data-v="normal">Vừa</button><button data-v="strict">Chuẩn</button></div>
+      <p class="note">Dễ: chấp nhận khi máy nghe gần đúng (sai 1–2 chữ cái). Chuẩn: máy phải nghe ra đúng số.</p></div>
     </section>
     <section id="installSec" hidden>
       <h2>Cài app lên điện thoại</h2>
@@ -682,7 +688,57 @@ ol{padding-left:1.2em;margin:8px 0 0;font-size:.9em}
     return n === null || n > MAX ? null : n;
   }
 
-  const api = { convert, toWords, parseInput, parseSpoken, syllabify, MAX };
+  // ---------- Chấm câu nói: khớp chính xác hoặc "gần đúng" ----------
+  function lev(a, b) {
+    const m = a.length, n = b.length;
+    if (!m) return n; if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  const letters = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
+  const TOLERANCE = { easy: 0.34, normal: 0.2, strict: 0 };
+
+  /**
+   * So một câu máy nghe được với số cần đọc.
+   * Trả về { kind: 'exact' | 'close' | null, heard: đoạn khớp, n: số máy hiểu được (nếu có) }.
+   * - exact: một đoạn liền trong câu đọc ra đúng số (bỏ qua từ thừa như "il", "numero").
+   * - close: chữ gần giống cách đọc đúng (sai ≤ vài chữ cái) và không phải là một số khác.
+   */
+  function matchSpoken(text, n, level) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    const whole = parseSpoken(text);
+    if (!words.length) return { kind: null, heard: '', n: null };
+    const subs = [];
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j <= Math.min(words.length, i + 6); j++) subs.push(words.slice(i, j).join(' '));
+    }
+    for (const s of subs) if (parseSpoken(s) === n) return { kind: 'exact', heard: s, n };
+    const ratio = TOLERANCE[level] !== undefined ? TOLERANCE[level] : TOLERANCE.easy;
+    if (ratio > 0) {
+      const target = letters(convert(n).text);
+      const targets = n === 1 ? [target, 'un', 'una'] : [target];
+      let best = null;
+      for (const s of subs) {
+        const h = letters(s);
+        if (h.length < 2) continue;
+        const other = parseSpoken(s);
+        if (other !== null && other !== n) continue; // là một số khác → không tính gần đúng
+        for (const t of targets) {
+          const d = lev(h, t), allow = Math.max(1, Math.floor(t.length * ratio));
+          if (d <= allow && (!best || d < best.d)) best = { d, s };
+        }
+      }
+      if (best) return { kind: 'close', heard: best.s, n: whole };
+    }
+    return { kind: null, heard: text.trim(), n: whole };
+  }
+
+  const api = { convert, toWords, parseInput, parseSpoken, matchSpoken, syllabify, MAX };
   root.Numeri = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -941,7 +997,7 @@ const root = document.documentElement;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---- Cài đặt (lưu trên máy) ----
-const DEF = { voice: '', rate: 0.95, slow: 0.6, pitch: 1, showIpa: true, showVi: true, size: 'm', theme: 'auto', autoplay: true, sfx: true, lxRange: 'r20', lxType: 'mix', noiRange: 'r20' };
+const DEF = { voice: '', rate: 0.95, slow: 0.6, pitch: 1, showIpa: true, showVi: true, size: 'm', theme: 'auto', autoplay: true, sfx: true, lxRange: 'r20', lxType: 'mix', noiRange: 'r20', noiLevel: 'easy' };
 const store = {
   get() { try { return JSON.parse(localStorage.getItem('numeri.settings') || '{}'); } catch (e) { return {}; } },
   set(v) { try { localStorage.setItem('numeri.settings', JSON.stringify(v)); } catch (e) {} },
@@ -1106,6 +1162,7 @@ function syncForm() {
   $('#sIpa').checked = S.showIpa; $('#sVi').checked = S.showVi; $('#sAuto').checked = S.autoplay; $('#sSfx').checked = S.sfx;
   document.querySelectorAll('#sSize button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.size));
   document.querySelectorAll('#sTheme button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.theme));
+  document.querySelectorAll('#sLevel button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.noiLevel));
   if (voices.some((v) => v.voiceURI === S.voice)) $('#sVoice').value = S.voice;
 }
 [['sRate', 'rate'], ['sSlow', 'slow'], ['sPitch', 'pitch']].forEach(([id, k]) => {
@@ -1117,6 +1174,7 @@ $('#sVi').addEventListener('change', (e) => { S.showVi = e.target.checked; save(
 $('#sAuto').addEventListener('change', (e) => { S.autoplay = e.target.checked; save(); });
 $('#sSfx').addEventListener('change', (e) => { S.sfx = e.target.checked; save(); if (S.sfx) fx(true); });
 $('#sSize').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { S.size = b.dataset.v; save(); syncForm(); } });
+$('#sLevel').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { S.noiLevel = b.dataset.v; save(); syncForm(); renderNoiRange(); } });
 $('#sTheme').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { S.theme = b.dataset.v; save(); syncForm(); } });
 $('#tryN').addEventListener('click', (e) => speak('ventitré, quarantotto, cento', false, null));
 $('#tryS').addEventListener('click', (e) => speak('ventitré, quarantotto, cento', true, null));
@@ -1372,14 +1430,26 @@ const SR_ERR = {
   'no-speech': 'Chưa nghe thấy gì. Bấm micro rồi đọc to, rõ hơn nhé.',
   'language-not-supported': 'Máy chưa hỗ trợ nhận diện tiếng Ý. Hãy cập nhật app Google trên điện thoại.',
 };
-let noiN = null, recog = null, listening = false, gotFinal = null;
+// Trình duyệt: nhận diện giọng nói của Chrome dùng máy chủ Google; nhiều trình duyệt khác (Cốc Cốc, Samsung…)
+// có sẵn hàm nhưng không kết nối được nên hay "không nghe thấy gì".
+const UA = navigator.userAgent || '';
+const OTHER_BROWSER = (UA.match(/coc_coc_browser|SamsungBrowser|OPR|EdgA|YaBrowser|UCBrowser|MiuiBrowser|HeyTapBrowser|Firefox/i) || [])[0];
+const BROWSER_NAME = { coc_coc_browser: 'Cốc Cốc', samsungbrowser: 'Samsung Internet', opr: 'Opera', edga: 'Edge', yabrowser: 'Yandex', ucbrowser: 'UC Browser', miuibrowser: 'trình duyệt Xiaomi', heytapbrowser: 'trình duyệt Oppo', firefox: 'Firefox' }[(OTHER_BROWSER || '').toLowerCase()];
+const USE_CHROME = `Phần Nói chạy ổn định nhất trên <b>Google Chrome</b>${BROWSER_NAME ? ` (bạn đang dùng ${BROWSER_NAME})` : ''}. Hãy mở địa chỉ app bằng Chrome, hoặc cài app từ Chrome.`;
+SR_ERR['no-speech'] = 'Chưa nghe thấy gì. Bấm micro, đợi vòng đỏ nhấp nháy rồi đọc to, rõ, cách điện thoại khoảng 20 cm.';
+SR_ERR['unsupported'] = 'Micro bật lên rồi tắt ngay mà không thu được âm thanh. ' + USE_CHROME;
+
+const LISTEN_MS = 8000; // thời gian nghe tối đa cho một lượt (tự bật lại nếu máy dừng sớm)
+let noiN = null, recog = null, listening = false, sess2 = null;
 const tally = { q: 0, ok: 0 };
+const LEVEL_NAME = { easy: 'Dễ', normal: 'Vừa', strict: 'Chuẩn' };
 
 function renderNoiRange() {
   const weakN = Luyen.weakList(P, 30).length;
   if (S.noiRange === 'weak' && weakN < 4) S.noiRange = 'r20';
   $('#noiRange').innerHTML = Object.entries(Luyen.RANGES).map(([k, r]) =>
     `<button data-k="${k}" class="${k === S.noiRange ? 'on' : ''}" ${k === 'weak' && weakN < 4 ? 'disabled' : ''}>${r.label}</button>`).join('');
+  $('#noiLevel').innerHTML = `Mức chấm: <b>${LEVEL_NAME[S.noiLevel] || 'Dễ'}</b> · <button class="link" id="noiLevelBtn">đổi</button>`;
 }
 function noiSay(msg, kind) {
   const r = $('#noiRes');
@@ -1401,60 +1471,109 @@ function nextNoi() {
   $('#noiRes').hidden = true;
   showHint(false);
 }
-function stopListen() { if (recog && listening) { recog.aborted = true; try { recog.abort(); } catch (e) {} } }
-function setMic(on) {
+function stopListen() {
+  if (sess2) { sess2.done = true; sess2 = null; }
+  if (recog) { recog.aborted = true; try { recog.abort(); } catch (e) {} }
+  setMic(false);
+}
+function setMic(on, label) {
   listening = on;
   $('#noiMic').classList.toggle('on', on);
-  $('#noiMicLabel').textContent = on ? 'Đang nghe… bấm lần nữa để dừng' : 'Bấm để nói';
+  $('#noiMicLabel').textContent = label || (on ? 'Đang nghe… hãy đọc số' : 'Bấm để nói');
 }
-function startListen() {
-  if (!SR) { noiSay('Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Hãy mở app bằng <b>Chrome</b> trên Android.'); return; }
+async function startListen() {
+  if (!SR) { noiSay('Trình duyệt này chưa hỗ trợ nhận diện giọng nói. ' + USE_CHROME); return; }
   if (synth) synth.cancel();
-  $('#noiRes').hidden = true;
+  if (recAudio) recAudio.pause();
+  // nếu đang ghi âm thì dừng hẳn và trả micro trước khi nhận diện
+  if (mrec && mrec.state === 'recording') { mrec.stop(); await new Promise((r) => setTimeout(r, 400)); }
+  $('#noiRes').hidden = true; $('#noiLive').textContent = '';
+  const s = sess2 = { until: Date.now() + LISTEN_MS, alts: [], final: false, speech: false, err: null, starts: 0, quick: 0, done: false };
+  setMic(true, 'Đang bật micro…');
+  setTimeout(() => runRecog(s), 150); // đợi giọng đọc mẫu tắt hẳn
+}
+function addAlts(s, alts) { for (const a of alts) if (a && a.trim() && !s.alts.includes(a.trim())) s.alts.push(a.trim()); }
+function runRecog(s) {
+  if (s.done) return;
   const rg = recog = new SR();
-  recog.lang = 'it-IT'; recog.interimResults = true; recog.maxAlternatives = 5; recog.continuous = false;
-  gotFinal = null;
-  let errShown = false;
-  recog.onstart = () => { setMic(true); $('#noiLive').textContent = '…'; };
-  recog.onresult = (e) => {
-    const res = e.results[e.results.length - 1];
-    const alts = Array.from(res, (a) => a.transcript);
-    $('#noiLive').textContent = '“' + alts[0] + '”';
-    if (res.isFinal) gotFinal = alts;
+  rg.lang = 'it-IT'; rg.interimResults = true; rg.maxAlternatives = 5; rg.continuous = false;
+  const t0 = Date.now();
+  let audio = false;
+  s.starts++;
+  rg.onstart = () => { if (!s.done) setMic(true, s.speech ? 'Đã nghe thấy giọng bạn…' : 'Đang nghe… hãy đọc số'); };
+  rg.onaudiostart = () => { audio = true; };
+  rg.onspeechstart = () => { s.speech = true; if (!s.done) setMic(true, 'Đã nghe thấy giọng bạn…'); };
+  rg.onresult = (e) => {
+    for (let i = e.resultIndex || 0; i < e.results.length; i++) {
+      const res = e.results[i];
+      addAlts(s, Array.from(res, (a) => a.transcript));
+      if (res.isFinal) s.final = true;
+    }
+    const last = e.results[e.results.length - 1];
+    if (last && last[0]) $('#noiLive').textContent = '“' + last[0].transcript.trim() + '”';
+    // đọc đúng rồi thì chấm luôn, không cần đợi máy dừng
+    if (s.alts.some((a) => Numeri.matchSpoken(a, noiN, 'strict').kind === 'exact')) { try { rg.stop(); } catch (er) {} }
   };
-  recog.onerror = (e) => {
-    const msg = SR_ERR[e.error];
-    if (msg) { errShown = true; noiSay(msg); }
+  rg.onerror = (e) => { s.err = e.error; };
+  rg.onend = () => {
+    if (rg.aborted || s.done) return;
+    const hard = ['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported', 'network'];
+    if (s.alts.length && (s.final || s.speech || Date.now() >= s.until)) return finishListen(s);
+    if (hard.includes(s.err)) return finishListen(s);
+    if (!audio && Date.now() - t0 < 900) s.quick++;
+    if (s.quick >= 3) { s.err = 'unsupported'; return finishListen(s); }
+    if (s.alts.length) return finishListen(s);
+    // máy dừng sớm mà chưa nghe được gì → tự bật lại cho tới hết thời gian nghe
+    if (Date.now() < s.until && s.starts < 8 && !s.stopRequested) { s.err = null; setTimeout(() => runRecog(s), 120); return; }
+    finishListen(s);
   };
-  recog.onend = () => {
-    if (recog === rg) setMic(false);
-    if (rg.aborted) return;
-    if (gotFinal) judge(gotFinal);
-    else if (!errShown) { $('#noiLive').textContent = ''; noiSay(SR_ERR['no-speech']); }
-  };
-  try { recog.start(); } catch (e) { setMic(false); noiSay('Không bật được nhận diện giọng nói. Hãy thử lại.'); }
+  try { rg.start(); } catch (e) { s.err = 'start'; finishListen(s); }
+}
+function finishListen(s) {
+  if (s.done) return;
+  s.done = true; if (sess2 === s) sess2 = null;
+  setMic(false);
+  if (s.alts.length) { judge(s.alts); return; }
+  $('#noiLive').textContent = '';
+  if (s.err === 'start') noiSay('Không bật được nhận diện giọng nói. Hãy thử lại. ' + (OTHER_BROWSER ? USE_CHROME : ''));
+  else if (SR_ERR[s.err] && s.err !== 'no-speech') noiSay(SR_ERR[s.err]);
+  else noiSay(SR_ERR['no-speech'] + (OTHER_BROWSER ? '<br>' + USE_CHROME : ''));
 }
 function judge(alts) {
-  const parsed = alts.map((a) => ({ a: a.trim(), n: Numeri.parseSpoken(a) }));
-  const hit = parsed.find((p) => p.n === noiN);
+  const level = S.noiLevel || 'easy';
+  const results = alts.map((a) => ({ a, ...Numeri.matchSpoken(a, noiN, level) }));
+  const exact = results.find((r) => r.kind === 'exact');
+  const close = results.find((r) => r.kind === 'close');
+  const hit = exact || close;
   const ok = !!hit;
-  const shown = hit || parsed.find((p) => p.n !== null) || parsed[0];
+  const shown = hit || results.find((r) => r.n !== null) || results[0];
   $('#noiLive').textContent = '“' + shown.a + '”';
   Luyen.record(P, noiN, ok); saveP();
   tally.q++; if (ok) tally.ok++;
   $('#noiTally').textContent = `Lượt này: đúng ${tally.ok}/${tally.q}`;
   fx(ok);
   const r = conv(noiN);
-  if (ok) {
-    noiSay(`<b>Chính xác!</b>Máy nghe được: “${esc(hit.a)}”. Bấm <i>Số khác</i> để đọc tiếp.`, 'ok');
+  const right = `<b lang="it" style="display:inline">${esc(r.text)}</b>`;
+  if (exact) {
+    noiSay(`<b>Chính xác!</b>Máy nghe được: “${esc(exact.a)}”. Bấm <i>Số khác</i> để đọc tiếp.`, 'ok');
+  } else if (close) {
+    noiSay(`<b>Gần đúng!</b>Máy nghe thành “${esc(close.heard)}”, rất gần với ${right}. Vẫn tính là đúng — thử đọc rõ từng âm hơn nữa nhé.`, 'ok');
+    showHint(true);
   } else {
-    const h = shown;
-    noiSay(`<b>Chưa đúng</b>Máy nghe thành: “${esc(h.a)}”${h.n !== null ? ` (= ${fmtN(h.n)})` : ''}. ` +
-      `Cách đọc đúng: <b lang="it" style="display:inline">${esc(r.text)}</b>. Nghe mẫu rồi thử lại nhé.`, 'bad');
+    noiSay(`<b>Chưa đúng</b>Máy nghe thành: “${esc(shown.a)}”${shown.n !== null ? ` (= ${fmtN(shown.n)})` : ''}. ` +
+      `Cách đọc đúng: ${right}. Nghe mẫu rồi thử lại nhé.`, 'bad');
     showHint(true);
   }
 }
-$('#noiMic').addEventListener('click', () => { if (listening) { try { recog.stop(); } catch (e) {} } else startListen(); });
+$('#noiMic').addEventListener('click', () => {
+  if (listening && sess2) {
+    // bấm lần nữa: dừng nghe và chấm những gì đã nghe được
+    const s = sess2; s.stopRequested = true; s.until = 0;
+    if (recog) { try { recog.stop(); } catch (e) {} }
+    setTimeout(() => finishListen(s), 1200);
+  } else if (!listening) startListen();
+});
+$('#noiLevel').addEventListener('click', (e) => { if (e.target.closest('#noiLevelBtn')) openSheet(false); });
 $('#noiNext').addEventListener('click', nextNoi);
 $('#noiModel').addEventListener('click', (e) => { stopListen(); speak(conv(noiN).text, false, null); });
 $('#noiSlow').addEventListener('click', (e) => { stopListen(); speak(conv(noiN).text, true, null); });
@@ -1479,6 +1598,7 @@ $('#recBtn').addEventListener('click', async () => {
     recMsg('Trình duyệt này không hỗ trợ ghi âm. Hãy dùng Chrome.'); return;
   }
   stopListen(); if (synth) synth.cancel();
+  await new Promise((r) => setTimeout(r, 250));
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks = [];
@@ -1511,9 +1631,10 @@ $('#recPlay').addEventListener('click', () => {
 });
 $('#recModel').addEventListener('click', () => { if (recAudio) recAudio.pause(); speak(conv(noiN).text, false, null); });
 
-if (!SR) $('#noiInfo').innerHTML = 'Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Hãy mở app bằng <b>Chrome</b> trên Android (cần mạng).';
+if (!SR) $('#noiInfo').innerHTML = 'Trình duyệt này chưa hỗ trợ nhận diện giọng nói. ' + USE_CHROME;
+else if (OTHER_BROWSER && !inFrame) { $('#noiInfo').innerHTML = USE_CHROME; $('#noiInfo').classList.add('alert'); $('#v-noi .say-card').before($('#noiInfo')); }
 else if (inFrame) $('#noiInfo').textContent = 'Lưu ý: trong bản xem thử của Claude, micro bị chặn. Phần Nói chạy đầy đủ khi mở từ trang GitHub Pages hoặc app đã cài.';
-else $('#noiInfo').textContent = 'Nhận diện giọng nói cần mạng. Lần đầu, hãy bấm “Cho phép” khi Chrome hỏi quyền dùng micro.';
+else $('#noiInfo').innerHTML = 'Mẹo: bấm micro, đợi vòng đỏ nhấp nháy rồi mới đọc; đọc liền một hơi, nơi yên tĩnh. Nhận diện giọng nói cần mạng; lần đầu hãy bấm “Cho phép” khi Chrome hỏi quyền micro.';
 renderNoiRange(); nextNoi();
 
 // ===== PWA: chạy offline + nút cài app =====
