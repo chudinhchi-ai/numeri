@@ -218,6 +218,30 @@ nav.tabs button.on{color:light-dark(#1d3557,#9cc3ff);font-weight:700}
 .link{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;font:inherit;font-weight:600;min-height:32px}
 #noiLevel{text-align:right;margin:8px 2px 0}
 
+/* Tra cứu chi tiết (giai đoạn 5) */
+.tr-box{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.tr-box[hidden]{display:none}
+.tr-big{color:var(--red);font-weight:700;font-size:2em;line-height:1.1;font-variant-numeric:tabular-nums;margin-top:4px}
+.tr-out{display:grid;gap:6px;margin-top:10px}
+.tr-out .it{font-weight:700;font-size:1.25em;overflow-wrap:anywhere}
+.tr-out .ipa{font-family:"Noto Sans",sans-serif;color:var(--muted);overflow-wrap:anywhere}
+.tr-out .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.tr-out .note{margin:2px 0 0}
+.lbl2{font-size:.9em;color:var(--muted);margin:16px 0 8px;font-weight:600}
+.tr-word{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.chip-part{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:6px 12px;min-height:38px;font-weight:600;color:var(--ink)}
+.chip-part:active{transform:scale(.97)}
+.plus{color:var(--muted)}
+.tr-rules{margin:0;padding-left:1.2em;font-size:.9em;display:grid;gap:6px}
+.tr-two,.tr-three{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}
+.tr-three{grid-template-columns:1fr 1.6fr 1fr}
+.tr-two span{font-weight:700;text-align:center}
+.tr-field select,.tr-field input{min-height:44px}
+.tr-field input{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 10px}
+.tr-box .msg{margin:8px 0 0}
+#trHist{margin-top:4px}
+#trHist .note{margin:0}
+
 /* Cài đặt */
 .sheet{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;transform:translateY(100%);transition:transform .25s;visibility:hidden}
 .sheet.open{transform:none;visibility:visible}
@@ -337,7 +361,7 @@ ol{padding-left:1.2em;margin:8px 0 0;font-size:.9em}
     </section>
     <p class="info" id="noiInfo"></p>
   </div></main>
-  <main class="view" id="v-tra"><div class="soon"><span class="badge">Giai đoạn 5</span><h2>Tra cứu chi tiết</h2><p>Xem cách ghép từng số, quy tắc áp dụng và nghe từng phần.</p></div></main>
+  <main class="view" id="v-tra"></main>
   <main class="view" id="v-tien"><div class="tx" id="tx"></div></main>
 
   <nav class="tabs" id="tabs">
@@ -738,7 +762,81 @@ ol{padding-left:1.2em;margin:8px 0 0;font-size:.9em}
     return { kind: null, heard: text.trim(), n: whole };
   }
 
-  const api = { convert, toWords, parseInput, parseSpoken, matchSpoken, syllabify, MAX };
+  // ---------- Số thứ tự (1–100): primo, secondo … centesimo ----------
+  const ORD_UNIT = { 1: 'primo', 2: 'secondo', 3: 'terzo', 4: 'quarto', 5: 'quinto', 6: 'sesto', 7: 'settimo', 8: 'ottavo', 9: 'nono',
+    10: 'decimo', 11: 'undicesimo', 12: 'dodicesimo', 13: 'tredicesimo', 14: 'quattordicesimo', 15: 'quindicesimo',
+    16: 'sedicesimo', 17: 'diciassettesimo', 18: 'diciottesimo', 19: 'diciannovesimo' };
+  const ORD_TENS = { 20: 'ventesimo', 30: 'trentesimo', 40: 'quarantesimo', 50: 'cinquantesimo', 60: 'sessantesimo',
+    70: 'settantesimo', 80: 'ottantesimo', 90: 'novantesimo' };
+  // Hàng đơn vị ghép sau hàng chục: ventiduesimo, ventitreesimo (ventunesimo bỏ "i" của venti)
+  const ORD_STEM = { 1: 'unesimo', 2: 'duesimo', 3: 'treesimo', 4: 'quattresimo', 5: 'cinquesimo', 6: 'seiesimo',
+    7: 'settesimo', 8: 'ottesimo', 9: 'novesimo' };
+
+  function ordinal(n) {
+    if (!Number.isInteger(n) || n < 1 || n > 100) throw new RangeError('Số thứ tự chỉ từ 1 đến 100');
+    if (n === 100) return 'centesimo';
+    if (ORD_UNIT[n]) return ORD_UNIT[n];
+    if (ORD_TENS[n]) return ORD_TENS[n];
+    const t = Math.floor(n / 10) * 10, u = n % 10;
+    const tens = M[t][0]; // venti, trenta …
+    // 1 và 8 bỏ nguyên âm cuối của hàng chục (ventunesimo, ventottesimo), giống cách đọc số thường
+    return u === 1 || u === 8 ? tens.slice(0, -1) + ORD_STEM[u] : tens + ORD_STEM[u];
+  }
+
+  // ---------- Giờ: sono le tre e dieci, è l'una meno un quarto ----------
+  const isSpecialHour = (h) => h === 0 || h === 1 || h === 12;
+  function hourWord(h) {
+    if (h === 0) return 'mezzanotte';
+    if (h === 12) return 'mezzogiorno';
+    if (h === 1) return "l'una";
+    return 'le ' + convert(h).text;
+  }
+
+  function timeText(h, m) {
+    if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59) {
+      throw new RangeError('Giờ từ 0 đến 23, phút từ 0 đến 59');
+    }
+    if (m === 0) return (isSpecialHour(h) ? 'è ' : 'sono ') + hourWord(h);
+    let base = h, mins;
+    if (m <= 30) mins = m === 15 ? 'e un quarto' : m === 30 ? 'e mezza' : 'e ' + convert(m).text;
+    else { base = (h + 1) % 24; mins = m === 45 ? 'meno un quarto' : 'meno ' + convert(60 - m).text; }
+    return (isSpecialHour(base) ? 'è ' : 'sono ') + hourWord(base) + ' ' + mins;
+  }
+
+  // ---------- Giá tiền: "12,50" → dodici euro e cinquanta centesimi ----------
+  // Quy ước nhập: dấu "." hoặc khoảng trắng là hàng nghìn, dấu "," là phần thập phân.
+  function parsePrice(str) {
+    const m = String(str).trim().match(/^(\d{1,3}(?:[. ]\d{3})+|\d+)(?:,(\d{1,2}))?$/);
+    if (!m) return null;
+    const eur = Number(m[1].replace(/[. ]/g, ''));
+    const cents = m[2] ? Number((m[2] + '0').slice(0, 2)) : 0;
+    if (!Number.isSafeInteger(eur) || eur > MAX) return null;
+    return { eur, cents };
+  }
+
+  function priceText(eur, cents) {
+    const centsText = cents === 1 ? 'un centesimo' : convert(cents).text + ' centesimi';
+    if (eur === 0) return centsText;
+    const euroText = eur === 1 ? 'un euro'
+      : convert(eur).text + (eur >= 1e6 && eur % 1e6 === 0 ? ' di euro' : ' euro');
+    return cents === 0 ? euroText : euroText + ' e ' + centsText;
+  }
+
+  // ---------- Ngày tháng: il primo gennaio duemilaventisei ----------
+  const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+  function dateText(d, mo, y) {
+    if (!Number.isInteger(d) || !Number.isInteger(mo) || !Number.isInteger(y) || mo < 1 || mo > 12 || y < 1 || y > 9999) {
+      throw new RangeError('Ngày, tháng, năm không hợp lệ');
+    }
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+    if (d < 1 || d > dim) throw new RangeError('Ngày không hợp lệ trong tháng');
+    const day = d === 1 ? 'il primo' : 'il ' + convert(d).text;
+    return day + ' ' + MESI[mo - 1] + ' ' + convert(y).text;
+  }
+
+  const api = { convert, toWords, parseInput, parseSpoken, matchSpoken, syllabify, MAX,
+    ordinal, timeText, parsePrice, priceText, dateText, MESI };
   root.Numeri = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1650,6 +1748,183 @@ $('#installBtn').addEventListener('click', async () => {
   try { await installEvt.userChoice; } catch (e) {}
   installEvt = null; $('#installSec').hidden = true;
 });
+
+// ===== Tra cứu chi tiết (giai đoạn 5) — chạy trong cùng khối script với Bảng số =====
+const HKEY = 'numeri.hist';
+let TH = (() => {
+  try { const a = JSON.parse(localStorage.getItem(HKEY)); return Array.isArray(a) ? a.filter((x) => Number.isSafeInteger(x)).slice(0, 12) : []; }
+  catch (e) { return []; }
+})();
+const trRoot = $('#v-tra');
+const pad2 = (x) => String(x).padStart(2, '0');
+
+// Giải thích cho từng quy tắc ghép (khớp với note trong numeri.js)
+const RULE = {
+  elision: 'Mất nguyên âm: <b>venti</b> thành <b>vent</b> trước uno và otto (ventuno, ventotto).',
+  'elision-cento': '<b>cento</b> thành <b>cent</b> trước ottanta (centottanta).',
+  accento: '<b>tré</b> có dấu khi đứng cuối số ghép (ventitré), nhưng không dấu khi nằm giữa từ (ventitremila).',
+  apocope: '<b>uno</b> thành <b>un</b> trước mila, milione và miliardo (ventunmila, un milione).',
+};
+
+const trBtns = (text) =>
+  `<div class="acts"><button class="play big" data-say="${esc(text)}">${SPK}Nghe</button>` +
+  `<button class="play slow big" data-say="${esc(text)}" data-slow="1">${SLOW}Chậm</button></div>`;
+const trOut = (text, note) =>
+  `<div class="tr-out"><div class="it" lang="it">${esc(text)}</div>${trBtns(text)}${note ? `<p class="note">${note}</p>` : ''}</div>`;
+const trErr = (id, text) => { const el = $('#' + id); el.textContent = text || ''; el.hidden = !text; };
+
+function trAddHist(n) {
+  TH = [n, ...TH.filter((x) => x !== n)].slice(0, 12);
+  try { localStorage.setItem(HKEY, JSON.stringify(TH)); } catch (e) {}
+  renderHist();
+}
+function renderHist() {
+  $('#trHist').innerHTML = TH.length
+    ? TH.map((n) => `<button data-n="${n}">${n.toLocaleString('it-IT')}</button>`).join('')
+    : '<span class="note">Chưa có số nào. Số bạn tra sẽ hiện ở đây.</span>';
+}
+
+// ---- Tab Số: cách ghép từng phần ----
+function trNumHTML(n) {
+  const r = conv(n);
+  const groups = r.parts.map((w) =>
+    `<div class="tr-word">${w.map((p) => `<button class="chip-part" data-say="${esc(p.s)}">${esc(p.s)}</button>`).join('<span class="plus">+</span>')}</div>`
+  ).join('');
+  const keys = [...new Set(r.parts.flat().map((p) => p.note).filter(Boolean))];
+  const rules = keys.map((k) => RULE[k]).filter(Boolean);
+  return `<div class="tr-big">${esc(n.toLocaleString('it-IT'))}</div>` +
+    `<div class="tr-out"><div class="it" lang="it">${esc(r.text)}</div><div class="ipa">${esc(r.ipa)}</div>` +
+    `<div class="vi">${viHTML(r)}</div>${trBtns(r.text)}</div>` +
+    `<h3 class="lbl2">Cách ghép (bấm từng phần để nghe)</h3>${groups}` +
+    (rules.length ? `<h3 class="lbl2">Quy tắc áp dụng</h3><ul class="tr-rules">${rules.map((x) => `<li>${x}</li>`).join('')}</ul>` : '');
+}
+function trNumRender() {
+  const raw = $('#trNum').value.trim(), out = $('#trNumOut');
+  if (!raw) { trErr('trNumMsg', ''); out.innerHTML = ''; return; }
+  const n = Numeri.parseInput(raw);
+  if (n === null) { trErr('trNumMsg', 'Chỉ nhập chữ số, ví dụ 2026 hoặc 1.500.000'); out.innerHTML = ''; return; }
+  if (n > Numeri.MAX) { trErr('trNumMsg', 'Số lớn nhất là 999.999.999.999'); out.innerHTML = ''; return; }
+  trErr('trNumMsg', '');
+  trAddHist(n);
+  out.innerHTML = trNumHTML(n);
+}
+
+// ---- Tab Thứ tự (1–100) ----
+function trOrdRender() {
+  const raw = $('#trOrd').value.trim(), out = $('#trOrdOut');
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!raw) { trErr('trOrdMsg', ''); out.innerHTML = ''; return; }
+  if (!(n >= 1 && n <= 100)) { trErr('trOrdMsg', 'Nhập số từ 1 đến 100'); out.innerHTML = ''; return; }
+  trErr('trOrdMsg', '');
+  out.innerHTML = trOut(Numeri.ordinal(n), `Số đếm: <b>${esc(conv(n).text)}</b>`);
+}
+
+// ---- Tab Giá tiền ----
+function trPriceRender() {
+  const raw = $('#trPrice').value.trim(), out = $('#trPriceOut');
+  if (!raw) { trErr('trPriceMsg', ''); out.innerHTML = ''; return; }
+  const p = Numeri.parsePrice(raw);
+  if (!p) { trErr('trPriceMsg', 'Nhập dạng 12,50 hoặc 1.500 (phần lẻ dùng dấu phẩy)'); out.innerHTML = ''; return; }
+  trErr('trPriceMsg', '');
+  const shown = p.eur.toLocaleString('it-IT') + (p.cents ? ',' + pad2(p.cents) : '') + ' €';
+  out.innerHTML = trOut(Numeri.priceText(p.eur, p.cents), `Số tiền: ${esc(shown)}`);
+}
+
+// ---- Tab Giờ ----
+function trTimeRender() {
+  const h = +$('#trHour').value, m = +$('#trMin').value;
+  try {
+    trErr('trTimeMsg', '');
+    $('#trTimeOut').innerHTML = trOut(Numeri.timeText(h, m), `Giờ viết số: ${pad2(h)}:${pad2(m)}`);
+  } catch (e) { trErr('trTimeMsg', e.message); $('#trTimeOut').innerHTML = ''; }
+}
+
+// ---- Tab Ngày ----
+function trDateRender() {
+  const d = +$('#trDay').value, mo = +$('#trMon').value, y = Number($('#trYear').value);
+  try {
+    trErr('trDateMsg', '');
+    $('#trDateOut').innerHTML = trOut(Numeri.dateText(d, mo, y), `Ngày ${pad2(d)}/${pad2(mo)}/${y}`);
+  } catch (e) { trErr('trDateMsg', e.message); $('#trDateOut').innerHTML = ''; }
+}
+
+// ---- Khung trang ----
+trRoot.innerHTML = `<div class="tx">
+  <h2 class="h">Tra cứu</h2>
+  <p class="sub">Xem từng số được ghép thế nào, hoặc tra số thứ tự, giá tiền, giờ và ngày.</p>
+  <div class="seg" id="trSeg" style="margin-top:12px">
+    <button data-p="num" class="on">Số</button><button data-p="ord">Thứ tự</button><button data-p="price">Giá</button><button data-p="time">Giờ</button><button data-p="date">Ngày</button>
+  </div>
+  <section class="tr-box" data-panel="num">
+    <div class="search"><input id="trNum" inputmode="numeric" autocomplete="off" placeholder="Nhập số, ví dụ 2026" aria-label="Nhập số để tra"></div>
+    <div class="msg" id="trNumMsg" hidden></div>
+    <div id="trNumOut"></div>
+    <h3 class="lbl2">Tra gần đây</h3>
+    <div class="chips" id="trHist"></div>
+  </section>
+  <section class="tr-box" data-panel="ord" hidden>
+    <h3 class="lbl2" style="margin-top:0">Số thứ tự (từ 1 đến 100)</h3>
+    <div class="search"><input id="trOrd" inputmode="numeric" autocomplete="off" placeholder="Ví dụ 23" aria-label="Số thứ tự"></div>
+    <div class="msg" id="trOrdMsg" hidden></div>
+    <div id="trOrdOut"></div>
+  </section>
+  <section class="tr-box" data-panel="price" hidden>
+    <h3 class="lbl2" style="margin-top:0">Giá tiền (euro)</h3>
+    <div class="search"><input id="trPrice" inputmode="decimal" autocomplete="off" placeholder="Ví dụ 12,50 hoặc 1.500" aria-label="Giá tiền"></div>
+    <div class="msg" id="trPriceMsg" hidden></div>
+    <div id="trPriceOut"></div>
+  </section>
+  <section class="tr-box" data-panel="time" hidden>
+    <h3 class="lbl2" style="margin-top:0">Giờ</h3>
+    <div class="tr-two tr-field"><select id="trHour" aria-label="Giờ"></select><span>:</span><select id="trMin" aria-label="Phút"></select></div>
+    <div class="msg" id="trTimeMsg" hidden></div>
+    <div id="trTimeOut"></div>
+  </section>
+  <section class="tr-box" data-panel="date" hidden>
+    <h3 class="lbl2" style="margin-top:0">Ngày tháng</h3>
+    <div class="tr-three tr-field"><select id="trDay" aria-label="Ngày"></select><select id="trMon" aria-label="Tháng"></select><input id="trYear" inputmode="numeric" aria-label="Năm"></div>
+    <div class="msg" id="trDateMsg" hidden></div>
+    <div id="trDateOut"></div>
+  </section>
+</div>`;
+
+// Điền danh sách chọn và giá trị mặc định (hôm nay, giờ hiện tại)
+const nowD = new Date();
+$('#trHour').innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${pad2(h)} giờ</option>`).join('');
+$('#trMin').innerHTML = Array.from({ length: 60 }, (_, m) => `<option value="${m}">${pad2(m)} phút</option>`).join('');
+$('#trHour').value = nowD.getHours();
+$('#trMin').value = nowD.getMinutes();
+$('#trDay').innerHTML = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+$('#trDay').value = nowD.getDate();
+$('#trMon').innerHTML = Numeri.MESI.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('');
+$('#trMon').value = nowD.getMonth() + 1;
+$('#trYear').value = nowD.getFullYear();
+
+function trShowPanel(p) {
+  trRoot.querySelectorAll('#trSeg button').forEach((b) => b.classList.toggle('on', b.dataset.p === p));
+  trRoot.querySelectorAll('[data-panel]').forEach((x) => { x.hidden = x.dataset.panel !== p; });
+}
+trRoot.querySelector('#trSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (b) trShowPanel(b.dataset.p);
+});
+$('#trNum').addEventListener('input', trNumRender);
+$('#trOrd').addEventListener('input', trOrdRender);
+$('#trPrice').addEventListener('input', trPriceRender);
+['trHour', 'trMin'].forEach((id) => $('#' + id).addEventListener('change', trTimeRender));
+['trDay', 'trMon'].forEach((id) => $('#' + id).addEventListener('change', trDateRender));
+$('#trYear').addEventListener('input', trDateRender);
+
+// Nghe các phần; bấm số trong "Tra gần đây" để tra lại
+trRoot.addEventListener('click', (e) => {
+  const say = e.target.closest('[data-say]');
+  if (say) { speak(say.dataset.say, !!say.dataset.slow, say); return; }
+  const h = e.target.closest('#trHist [data-n]');
+  if (h) { $('#trNum').value = h.dataset.n; trNumRender(); }
+});
+
+renderHist();
+trTimeRender();
+trDateRender();
 
 applyView();
 }

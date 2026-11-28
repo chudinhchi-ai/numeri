@@ -1,6 +1,6 @@
 // Service worker: lưu app vào máy để mở được khi không có mạng.
 // Mỗi lần cập nhật app, đổi số phiên bản dưới đây để máy tải bản mới.
-const VERSION = 'numeri-v5';
+const VERSION = 'numeri-v6';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
